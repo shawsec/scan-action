@@ -89,3 +89,7 @@ exploited vulnerability, a critical one with a fix, a denied licence or an infra
 the action waits for ShawSec's verdict and fails the step when it fails.
 
 Linux, macOS and Windows runners. The CLI and Syft are installed from their releases, checksums verified.
+
+## Licence
+
+Apache License 2.0: see [LICENSE](LICENSE). Copyright 2026 ShawSec.
