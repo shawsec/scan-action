@@ -60,7 +60,7 @@ inputs:
   cli-version:
     description: shawsec CLI release to install
     required: false
-    default: v0.3.0
+    default: v0.3.1
 
 outputs:
   sbom-file:
