@@ -1,0 +1,142 @@
+name: ShawSec Scan
+description: Scan each release for vulnerable dependencies, licences, secrets and infrastructure as code, and hear when it is exploited.
+author: ShawSec
+branding:
+  icon: shield
+  color: blue
+
+# What runs follows your ShawSec plan and scanning rules (the CLI reads them first). Code scanning (SAST) is not run
+# here: connect the repository in ShawSec for it. Linux, macOS and Windows runners; no Docker needed except to build
+# a Dockerfile. Pin to a commit SHA, as for any third-party action.
+
+inputs:
+  token:
+    description: ShawSec CI token (store it as a secret, e.g. SHAWSEC_TOKEN)
+    required: true
+  asset:
+    description: The repository's or container image's slug in ShawSec (created on its first upload). Default, the repository's name
+    required: false
+    default: ${{ github.event.repository.name }}
+  name:
+    description: Display name, used when ShawSec creates it on its first upload
+    required: false
+    default: ""
+  version:
+    description: Release version. Empty on a tag push, the tag (without a leading v). Empty on a branch push, a branch scan (not a release)
+    required: false
+    default: ""
+  path:
+    description: Folder to scan
+    required: false
+    default: .
+  image:
+    description: Container image to scan instead of a folder, e.g. ghcr.io/acme/app:1.2.0 (from the job's Docker, or registry:<ref>)
+    required: false
+    default: ""
+  dockerfile:
+    description: With image, the Dockerfile it was built from (names its base image). Alone, build it in the job and scan the result (not pushed)
+    required: false
+    default: ""
+  build-context:
+    description: Build context for dockerfile
+    required: false
+    default: .
+  sbom-file:
+    description: Use an existing SBOM (CycloneDX or SPDX JSON) instead of generating one, e.g. the one a firmware build writes
+    required: false
+    default: ""
+  kind:
+    description: Optional. ShawSec detects it (image, container; firmware build SBOM, firmware)
+    required: false
+    default: ""
+  attach-to-release:
+    description: On a tag, attach the SBOM to the GitHub release (needs permissions contents write)
+    required: false
+    default: "false"
+  api-url:
+    description: ShawSec API address
+    required: false
+    default: https://api.shawsec.ai
+  cli-version:
+    description: shawsec CLI release to install
+    required: false
+    default: v0.3.0
+
+outputs:
+  sbom-file:
+    description: Path of the SBOM that was uploaded
+    value: ${{ steps.scan.outputs.sbom-file }}
+  asset:
+    description: The asset's slug in ShawSec
+    value: ${{ steps.scan.outputs.asset }}
+  version:
+    description: The release version uploaded; empty for a branch scan
+    value: ${{ steps.scan.outputs.version }}
+  release-id:
+    description: The release's id in ShawSec
+    value: ${{ steps.scan.outputs.release-id }}
+  status:
+    description: pending, or ready once ShawSec has matched it
+    value: ${{ steps.scan.outputs.status }}
+  gate:
+    description: "The build gate: off, passed, failed, timeout or error"
+    value: ${{ steps.scan.outputs.gate }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install the shawsec CLI and Syft (checksums verified)
+      shell: bash
+      env:
+        SHAWSEC_VERSION: ${{ inputs.cli-version }}
+        SHAWSEC_INSTALL_DIR: ${{ runner.temp }}/shawsec-bin
+      run: sh "$GITHUB_ACTION_PATH/install.sh" --with-syft | tail -n 1 >> "$GITHUB_PATH"
+
+    - name: Scan and upload to ShawSec
+      id: scan
+      shell: bash
+      env:
+        SHAWSEC_TOKEN: ${{ inputs.token }}
+        SHAWSEC_API_URL: ${{ inputs.api-url }}
+        SHAWSEC_ASSET: ${{ inputs.asset }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
+        INPUT_CONTEXT: ${{ inputs.build-context }}
+        INPUT_SBOM: ${{ inputs.sbom-file }}
+        INPUT_KIND: ${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        version="$INPUT_VERSION"
+        if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+        file="$INPUT_SBOM"
+        if [ -z "$file" ]; then
+          file="$RUNNER_TEMP/shawsec-bom.cdx.json"
+          if [ -n "$INPUT_IMAGE" ]; then
+            shawsec sbom --image "$INPUT_IMAGE" ${INPUT_DOCKERFILE:+--dockerfile "$INPUT_DOCKERFILE"} -o "$file"
+          elif [ -n "$INPUT_DOCKERFILE" ]; then
+            shawsec sbom --dockerfile "$INPUT_DOCKERFILE" --context "$INPUT_CONTEXT" -o "$file"
+          else
+            shawsec sbom "$INPUT_PATH" -o "$file"
+          fi
+        fi
+        [ -f "$file" ] || { echo "::error::SBOM file not found: $file"; exit 1; }
+        echo "sbom-file=$file" >> "$GITHUB_OUTPUT"
+        args=(push --version "$version" --branch-scan --file "$file" --secrets-dir "$GITHUB_WORKSPACE")
+        [ -n "$INPUT_KIND" ] && args+=(--kind "$INPUT_KIND")
+        [ -n "$INPUT_NAME" ] && args+=(--name "$INPUT_NAME")
+        shawsec "${args[@]}"   # writes the asset, version, release-id, status and gate outputs and a job summary
+
+    - name: Attach the SBOM to the GitHub release
+      if: inputs.attach-to-release == 'true' && github.ref_type == 'tag'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SBOM: ${{ steps.scan.outputs.sbom-file }}
+        ASSET: ${{ inputs.asset }}
+      run: |
+        out="$RUNNER_TEMP/sbom-$ASSET-$GITHUB_REF_NAME.cdx.json"
+        cp "$SBOM" "$out"
+        gh release upload "$GITHUB_REF_NAME" "$out" --clobber --repo "$GITHUB_REPOSITORY"
