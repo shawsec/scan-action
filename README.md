@@ -75,7 +75,7 @@ Pass the SBOM your build system writes (Yocto create-spdx, Zephyr west spdx, esp
 | `kind` | detected | `software`, `container`, `firmware`, `mobile` or `device` |
 | `attach-to-release` | `false` | On a tag, attach the SBOM to the GitHub release (`contents: write`) |
 | `api-url` | `https://api.shawsec.ai` | |
-| `cli-version` | `v0.5.0` | [shawsec CLI](https://github.com/shawsec/shawsec-cli) release |
+| `cli-version` | `v0.5.1` | [shawsec CLI](https://github.com/shawsec/shawsec-cli) release |
 
 ## Outputs
 
